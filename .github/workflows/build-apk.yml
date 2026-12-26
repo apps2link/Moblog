@@ -91,7 +91,6 @@ jobs:
           channel: stable
           cache: true
 
-      # Update Gradle Wrapper
       - name: Update Gradle Wrapper
         shell: bash
         run: |
@@ -110,7 +109,6 @@ jobs:
 
           cat "$WRAPPER"
 
-      # Update Android Gradle Plugin
       - name: Update Android Gradle Plugin
         shell: bash
         run: |
@@ -140,14 +138,12 @@ jobs:
               content = path.read_text(encoding="utf-8")
               original = content
 
-              # Plugins DSL: com.android.application / com.android.library
               content = re.sub(
                   r'((?:id\s*\(?\s*["\']com\.android\.(?:application|library)["\']\s*\)?\s*version\s*["\']))[^"\']+(["\'])',
                   r'\g<1>9.1.1\g<2>',
                   content
               )
 
-              # Legacy buildscript classpath
               content = re.sub(
                   r'(com\.android\.tools\.build:gradle:)[0-9.]+',
                   r'\g<1>9.1.1',
@@ -161,17 +157,10 @@ jobs:
 
           if not changed:
               print("ERROR: Could not find Android Gradle Plugin version.")
-              print("Please check android/settings.gradle.")
               raise SystemExit(1)
 
           print("Android Gradle Plugin update completed.")
           PY
-
-          echo "Checking Android Gradle Plugin version:"
-          grep -RnE 'com.android.application|com.android.tools.build:gradle' \
-            "$PROJECT_DIR/android" \
-            --include="*.gradle" \
-            --include="*.gradle.kts" || true
 
       - name: Flutter Pub Get
         working-directory: ${{ env.PROJECT_DIR }}
@@ -189,17 +178,29 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: flutter build apk --debug
 
+      # Search for APK in the complete build directory
       - name: Prepare APK
         shell: bash
         run: |
           set -euo pipefail
 
-          APK_FILE="$(find "$PROJECT_DIR/build/outputs/apk" \
-            -type f -name "*.apk" \
+          BUILD_DIR="$PROJECT_DIR/build"
+
+          if [ ! -d "$BUILD_DIR" ]; then
+            echo "ERROR: Build directory does not exist."
+            exit 1
+          fi
+
+          echo "Searching for generated APK files..."
+
+          find "$BUILD_DIR" -type f -name "*.apk" -print
+
+          APK_FILE="$(find "$BUILD_DIR" \
+            -type f -name "app-debug.apk" \
             | head -n 1)"
 
           if [ -z "$APK_FILE" ]; then
-            echo "ERROR: APK file was not generated."
+            echo "ERROR: APK file was not found."
             exit 1
           fi
 
@@ -208,6 +209,7 @@ jobs:
           cp "$APK_FILE" \
             "$GITHUB_WORKSPACE/release/MOBLOG-debug.apk"
 
+          echo "APK successfully prepared:"
           ls -lh "$GITHUB_WORKSPACE/release/MOBLOG-debug.apk"
 
       - name: Upload APK

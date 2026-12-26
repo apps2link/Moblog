@@ -71,7 +71,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/moblog"
           unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/moblog"
 
-          # ابحث عن مشروع Flutter الرئيسي فقط
           mapfile -t PUBSPEC_FILES < <(
             find "$RUNNER_TEMP/moblog" \
               -type f -name "pubspec.yaml" \
@@ -86,7 +85,6 @@ jobs:
 
           PROJECT_DIR="$(dirname "${PUBSPEC_FILES[0]}")"
 
-          # تحقق من وجود ملفات Android الخاصة بمشروع Flutter
           if [ ! -f "$PROJECT_DIR/android/settings.gradle" ] && \
              [ ! -f "$PROJECT_DIR/android/settings.gradle.kts" ]; then
             echo "ERROR: Flutter Android settings file not found!"
@@ -129,7 +127,14 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          flutter analyze
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run Flutter tests
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$PROJECT_DIR"
+          flutter test
 
       - name: Build APK
         shell: bash

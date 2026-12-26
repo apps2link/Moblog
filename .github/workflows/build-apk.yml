@@ -1,4 +1,3 @@
-
 name: Build MOBLOG APK
 
 on:
@@ -48,7 +47,7 @@ jobs:
           echo "Repository contents:"
           find . -maxdepth 3 -type f | sort | head -200
 
-      - name: Find and extract ZIP
+      - name: Find and extract Flutter ZIP
         shell: bash
         run: |
           set -euo pipefail
@@ -56,7 +55,8 @@ jobs:
           mapfile -t ZIP_FILES < <(
             find "$GITHUB_WORKSPACE" \
               -type f -iname "*.zip" \
-              -not -path "*/.git/*" | sort
+              -not -path "*/.git/*" \
+              -not -path "*/release/*" | sort
           )
 
           if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
@@ -71,65 +71,89 @@ jobs:
           mkdir -p "$RUNNER_TEMP/moblog"
           unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/moblog"
 
-          mapfile -t SETTINGS_FILES < <(
+          # ابحث عن مشروع Flutter الرئيسي فقط
+          mapfile -t PUBSPEC_FILES < <(
             find "$RUNNER_TEMP/moblog" \
-              -type f \( \
-                -name "settings.gradle" -o \
-                -name "settings.gradle.kts" \
-              \) | sort
+              -type f -name "pubspec.yaml" \
+              -not -path "*/legacy_android/*" | sort
           )
 
-          if [ "${#SETTINGS_FILES[@]}" -ne 1 ]; then
-            echo "ERROR: Expected one Gradle settings file, found ${#SETTINGS_FILES[@]}"
-            find "$RUNNER_TEMP/moblog" -maxdepth 5 -type f
+          if [ "${#PUBSPEC_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected one Flutter pubspec.yaml, found ${#PUBSPEC_FILES[@]}"
+            printf '%s\n' "${PUBSPEC_FILES[@]}"
             exit 1
           fi
 
-          PROJECT_DIR="$(dirname "${SETTINGS_FILES[0]}")"
+          PROJECT_DIR="$(dirname "${PUBSPEC_FILES[0]}")"
 
-          if [ ! -f "$PROJECT_DIR/build.gradle" ] && \
-             [ ! -f "$PROJECT_DIR/build.gradle.kts" ]; then
-            echo "ERROR: Root build.gradle file not found!"
+          # تحقق من وجود ملفات Android الخاصة بمشروع Flutter
+          if [ ! -f "$PROJECT_DIR/android/settings.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/android/settings.gradle.kts" ]; then
+            echo "ERROR: Flutter Android settings file not found!"
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/android/build.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/android/build.gradle.kts" ]; then
+            echo "ERROR: Flutter Android root build.gradle not found!"
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/android/app/build.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/android/app/build.gradle.kts" ]; then
+            echo "ERROR: Flutter Android app build.gradle not found!"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "PROJECT FOUND: $PROJECT_DIR"
 
-          if [ -f "$PROJECT_DIR/gradlew" ]; then
-            chmod +x "$PROJECT_DIR/gradlew"
-            echo "GRADLE_COMMAND=./gradlew" >> "$GITHUB_ENV"
-          else
-            echo "gradlew missing. Using installed Gradle 8.11.1"
-            echo "GRADLE_COMMAND=gradle" >> "$GITHUB_ENV"
-          fi
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter Doctor
+        run: flutter doctor -v
+
+      - name: Get Flutter dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$PROJECT_DIR"
+          flutter pub get
+
+      - name: Analyze Flutter project
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          flutter analyze
 
       - name: Build APK
         shell: bash
         run: |
           set -euxo pipefail
           cd "$PROJECT_DIR"
-          $GRADLE_COMMAND assembleDebug --no-daemon --stacktrace
+          flutter build apk --debug
 
       - name: Find APK
         shell: bash
         run: |
           set -euxo pipefail
 
-          mapfile -t APK_FILES < <(
-            find "$PROJECT_DIR" \
-              -type f -path "*/build/outputs/apk/*/*.apk" | sort
-          )
+          APK_FILE="$PROJECT_DIR/build/app/outputs/flutter-apk/app-debug.apk"
 
-          if [ "${#APK_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: APK not generated!"
-            find "$PROJECT_DIR" -type d -path "*/build/outputs/*"
+          if [ ! -f "$APK_FILE" ]; then
+            echo "ERROR: Flutter APK not generated!"
+            find "$PROJECT_DIR/build" -type f -name "*.apk" || true
             exit 1
           fi
 
           mkdir -p "$GITHUB_WORKSPACE/release"
 
-          cp "${APK_FILES[0]}" \
+          cp "$APK_FILE" \
             "$GITHUB_WORKSPACE/release/MOBLOG-debug.apk"
 
           ls -lh "$GITHUB_WORKSPACE/release/MOBLOG-debug.apk"
